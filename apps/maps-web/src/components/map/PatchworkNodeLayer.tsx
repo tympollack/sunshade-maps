@@ -6,9 +6,9 @@ import { BLUEPRINT } from "@/lib/theme";
 import { bboxContains, isAbortError, normalizeViewport, padBBox, queryParcelAtPoint, type BBox } from "@/lib/gis/cagis";
 import {
   DECAY_COLORS,
-  toDecayState,
+  resolveClickedNodeSelection,
   type PatchworkNodeCollection,
-  type PatchworkNodeSelection,
+  type PatchworkNodeFeature,
 } from "@/lib/patchwork/nodes";
 import { LayerPanel } from "@/components/hud/LayerPanel";
 import { useInspector } from "./InspectorContext";
@@ -58,6 +58,7 @@ const CLUSTER_COLOR: ExpressionSpecification = [
 ];
 
 type Status =
+  | { state: "hidden" }
   | { state: "below-min-zoom" }
   | { state: "loading" }
   | { state: "loaded"; count: number; truncated: boolean }
@@ -72,26 +73,6 @@ function isNodeCollection(body: unknown): body is PatchworkNodeCollection {
   );
 }
 
-/** MapLibre drops/serialises feature properties; normalise back to our selection shape. */
-function toSelection(props: Record<string, unknown>, lng: number, lat: number): PatchworkNodeSelection | null {
-  if (typeof props.node_id !== "string") return null;
-  const str = (v: unknown) => (typeof v === "string" && v.length > 0 ? v : null);
-  const az = typeof props.az_heading === "number" && Number.isFinite(props.az_heading) ? props.az_heading : null;
-  const decay = toDecayState(props.decay_state);
-  return {
-    node_id: props.node_id,
-    decay_state: decay,
-    severity: typeof props.severity === "number" ? props.severity : 0,
-    expires_at_yellow: str(props.expires_at_yellow),
-    expires_at_red: str(props.expires_at_red),
-    verification_hash: str(props.verification_hash),
-    verified_at: str(props.verified_at),
-    az_heading: az,
-    lng,
-    lat,
-  };
-}
-
 /**
  * PatchWork verified-infrastructure overlay. Nodes stream per viewport from
  * `/api/v1/spatial/nodes`, cluster with MapLibre's built-in supercluster, and render as
@@ -101,6 +82,7 @@ function toSelection(props: Record<string, unknown>, lng: number, lat: number): 
 export function PatchworkNodeLayer() {
   const { map, selectedNode, setSelectedNode } = useInspector();
   const [status, setStatus] = useState<Status>({ state: "below-min-zoom" });
+  const [visible, setVisible] = useState(true);
 
   // The Inspector drawer can clear the selection from outside this component; drop the node
   // highlight and the parcel outline too.
@@ -111,7 +93,7 @@ export function PatchworkNodeLayer() {
   }, [map, selectedNode]);
 
   useEffect(() => {
-    if (!map) return;
+    if (!map || !visible) return;
     const activeMap = map;
 
     activeMap.addSource(SOURCE, {
@@ -206,6 +188,7 @@ export function PatchworkNodeLayer() {
     let debounce: ReturnType<typeof setTimeout> | undefined;
     let disposed = false;
     let hasDecaying = false;
+    const nodesById = new Map<string, PatchworkNodeFeature>();
 
     const source = () => activeMap.getSource(SOURCE) as GeoJSONSource | undefined;
 
@@ -216,6 +199,7 @@ export function PatchworkNodeLayer() {
         if (loaded) {
           loaded = null;
           hasDecaying = false;
+          nodesById.clear();
           source()?.setData(EMPTY);
         }
         if (!disposed) setStatus({ state: "below-min-zoom" });
@@ -244,6 +228,10 @@ export function PatchworkNodeLayer() {
 
         loaded = { bbox, at: Date.now() };
         hasDecaying = body.features.some((f) => f.properties.severity >= 2);
+        nodesById.clear();
+        for (const feature of body.features) {
+          nodesById.set(feature.properties.node_id, feature);
+        }
         source()?.setData(body);
         setStatus({ state: "loaded", count: body.features.length, truncated: body.truncated });
       } catch (error) {
@@ -314,18 +302,21 @@ export function PatchworkNodeLayer() {
       }
 
       if (hit.geometry.type !== "Point") return;
-      const [lng, lat] = hit.geometry.coordinates as [number, number];
-      const selection = toSelection(hit.properties ?? {}, lng, lat);
+      const selection = resolveClickedNodeSelection(
+        hit.properties ?? {},
+        hit.geometry.coordinates as [number, number],
+        nodesById,
+      );
       if (!selection) return;
 
       setSelectedNode(selection);
       activeMap.setFilter(SELECTED, ["==", ["get", "node_id"], selection.node_id]);
 
-      // Highlight the county parcel this node intersects.
+      // Highlight the county parcel this node intersects using its recorded coordinates.
       parcelController?.abort();
       const pc = new AbortController();
       parcelController = pc;
-      queryParcelAtPoint({ lng, lat }, { signal: pc.signal })
+      queryParcelAtPoint({ lng: selection.lng, lat: selection.lat }, { signal: pc.signal })
         .then((parcel) => {
           if (pc.signal.aborted) return;
           const target = activeMap.getSource(PARCEL_SOURCE) as GeoJSONSource | undefined;
@@ -373,14 +364,38 @@ export function PatchworkNodeLayer() {
         if (activeMap.getSource(id)) activeMap.removeSource(id);
       });
     };
-  }, [map, setSelectedNode]);
+  }, [map, setSelectedNode, visible]);
 
   if (!map) return null;
 
   return (
-    <LayerPanel>
-      <div className="hud-label">PatchWork · Verified Nodes</div>
-      <div className="mt-1 flex justify-between gap-3 text-ink-muted">
+    <LayerPanel interactive>
+      <div className="flex items-center justify-between gap-3">
+        <div className="hud-label">PatchWork · Verified Nodes</div>
+        <label className="flex cursor-pointer items-center gap-1.5 text-ink-muted">
+          <input
+            type="checkbox"
+            checked={visible}
+            onChange={(e) => {
+              setVisible(e.target.checked);
+              if (!e.target.checked) setStatus({ state: "hidden" });
+            }}
+            className="accent-cyan"
+          />
+          Show
+        </label>
+      </div>
+      {visible && (
+        <ul className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-ink-muted" aria-label="Decay legend">
+          {(["green", "yellow", "red", "unknown"] as const).map((d) => (
+            <li key={d} className="flex items-center gap-1">
+              <span aria-hidden className="inline-block h-2 w-2" style={{ backgroundColor: DECAY_COLORS[d] }} />
+              {d === "unknown" ? "no expiry" : d}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="mt-1 flex justify-between gap-3 text-ink-muted" aria-live="polite">
         <span>In view</span>
         <span className="tabular-nums text-ink">{describe(status)}</span>
       </div>
@@ -390,6 +405,8 @@ export function PatchworkNodeLayer() {
 
 function describe(s: Status): string {
   switch (s.state) {
+    case "hidden":
+      return "layer hidden";
     case "below-min-zoom":
       return `zoom ≥ ${MIN_ZOOM}`;
     case "loading":
