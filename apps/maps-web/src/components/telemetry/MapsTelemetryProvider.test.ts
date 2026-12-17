@@ -48,7 +48,7 @@ describe("MapsTelemetryProvider", () => {
     expect(sanitizeMapsTelemetryPath(`/${"a".repeat(300)}`)).toHaveLength(240);
   });
 
-  it("resolves Hub /api/telemetry across production, staging, preview, localhost, and overrides", () => {
+  it("enables Hub telemetry only on CORS-allowlisted SunShade hosts and local/same-origin collectors", () => {
     delete process.env.NEXT_PUBLIC_HUB_API_URL;
     delete process.env.NEXT_PUBLIC_HUB_URL;
 
@@ -67,7 +67,7 @@ describe("MapsTelemetryProvider", () => {
     setMockHostname("sunshade-maps-git-feat.vercel.app");
     expect(resolveMapsTelemetryConfig()).toEqual({
       endpoint: "https://hub-stag.sunshade.icu/api/telemetry",
-      enabled: true,
+      enabled: false,
     });
 
     setMockHostname("localhost");
@@ -86,14 +86,47 @@ describe("MapsTelemetryProvider", () => {
     process.env.NEXT_PUBLIC_HUB_URL = "https://hub-stag.sunshade.icu/";
     expect(resolveMapsTelemetryConfig()).toEqual({
       endpoint: "https://hub-stag.sunshade.icu/api/telemetry",
-      enabled: true,
+      enabled: false,
     });
+  });
 
-    setMockHostname("localhost");
+  it("guards NEXT_PUBLIC_HUB_API_URL against CORS-blocked Hub origins and invalid URLs", () => {
     process.env.NEXT_PUBLIC_HUB_API_URL = "https://hub-stag.sunshade.icu/";
+
+    setMockHostname("maps-stag.sunshade.icu");
     expect(resolveMapsTelemetryConfig()).toEqual({
       endpoint: "https://hub-stag.sunshade.icu/api/telemetry",
       enabled: true,
+    });
+
+    setMockHostname("sunshade-maps-git-feat.vercel.app");
+    expect(resolveMapsTelemetryConfig()).toEqual({
+      endpoint: "https://hub-stag.sunshade.icu/api/telemetry",
+      enabled: false,
+    });
+
+    setMockHostname("localhost");
+    expect(resolveMapsTelemetryConfig()).toEqual({
+      endpoint: "https://hub-stag.sunshade.icu/api/telemetry",
+      enabled: false,
+    });
+
+    process.env.NEXT_PUBLIC_HUB_API_URL = "http://localhost:3001/";
+    expect(resolveMapsTelemetryConfig()).toEqual({
+      endpoint: "http://localhost:3001/api/telemetry",
+      enabled: true,
+    });
+
+    process.env.NEXT_PUBLIC_HUB_API_URL = "/";
+    expect(resolveMapsTelemetryConfig()).toEqual({
+      endpoint: "/api/telemetry",
+      enabled: true,
+    });
+
+    process.env.NEXT_PUBLIC_HUB_API_URL = "javascript:alert(1)";
+    expect(resolveMapsTelemetryConfig()).toEqual({
+      endpoint: "https://hub-stag.sunshade.icu/api/telemetry",
+      enabled: false,
     });
   });
 

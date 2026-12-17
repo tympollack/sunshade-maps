@@ -15,16 +15,38 @@ export interface MapsTelemetryConfig {
 }
 
 function normalizeTelemetryEndpoint(baseUrl: string): string {
+  if (baseUrl === "/") return "/api/telemetry";
   return `${baseUrl.replace(/\/+$/, "")}/api/telemetry`;
 }
 
-function isLocalHostname(host: string): boolean {
-  return (
-    host === "localhost" ||
-    host === "127.0.0.1" ||
-    host === "::1" ||
-    host === "[::1]"
-  );
+/**
+ * Hub's public-edge CORS allowlist only permits `https://maps.sunshade.icu` and
+ * `https://maps-stag.sunshade.icu`. Localhost and `*.vercel.app` previews are
+ * intentionally excluded there so browsers would block cross-origin POSTs to Hub.
+ */
+function isAllowedMapsOriginForHub(host: string): boolean {
+  return host === "maps.sunshade.icu" || host === "maps-stag.sunshade.icu";
+}
+
+function isHubOriginEndpoint(endpoint: string): boolean {
+  if (endpoint.startsWith("/")) return false;
+  try {
+    const parsed = new URL(endpoint);
+    const targetHost = parsed.hostname.toLowerCase();
+    return targetHost === "hub.sunshade.icu" || targetHost === "hub-stag.sunshade.icu";
+  } catch {
+    return false;
+  }
+}
+
+function isSupportedEndpoint(endpoint: string): boolean {
+  if (endpoint.startsWith("/")) return true;
+  try {
+    const parsed = new URL(endpoint);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -42,23 +64,25 @@ export function sanitizeMapsTelemetryPath(pathname: string | null | undefined): 
 
 /**
  * Resolves the Hub `/api/telemetry` endpoint and whether telemetry is enabled
- * by default for the current host/environment.
+ * for the current host/environment. Telemetry is only enabled for Hub-hosted
+ * endpoints on CORS-allowlisted SunShade domains (`maps.sunshade.icu` and
+ * `maps-stag.sunshade.icu`), or on other origins when `NEXT_PUBLIC_HUB_API_URL`
+ * points to a same-origin or local collector.
  */
 export function resolveMapsTelemetryConfig(): MapsTelemetryConfig {
-  const configuredApi = process.env.NEXT_PUBLIC_HUB_API_URL?.trim();
-  if (configuredApi) {
-    return {
-      endpoint: normalizeTelemetryEndpoint(configuredApi),
-      enabled: true,
-    };
-  }
-
   const host = typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "";
-  if (isLocalHostname(host)) {
-    return {
-      endpoint: STAG_TELEMETRY_ENDPOINT,
-      enabled: false,
-    };
+  const configuredApi = process.env.NEXT_PUBLIC_HUB_API_URL?.trim();
+
+  if (configuredApi) {
+    const endpoint = normalizeTelemetryEndpoint(configuredApi);
+    if (!isSupportedEndpoint(endpoint)) {
+      return { endpoint: STAG_TELEMETRY_ENDPOINT, enabled: false };
+    }
+    if (!host) {
+      return { endpoint, enabled: false };
+    }
+    const enabled = isHubOriginEndpoint(endpoint) ? isAllowedMapsOriginForHub(host) : true;
+    return { endpoint, enabled };
   }
 
   if (host === "maps.sunshade.icu") {
@@ -68,24 +92,32 @@ export function resolveMapsTelemetryConfig(): MapsTelemetryConfig {
     };
   }
 
-  if (host.includes("-stag") || host.includes("staging") || host.endsWith(".vercel.app")) {
+  if (host === "maps-stag.sunshade.icu") {
     return {
       endpoint: STAG_TELEMETRY_ENDPOINT,
       enabled: true,
     };
   }
 
+  if (host) {
+    // Localhost, LAN IPs, and *.vercel.app previews are not in Hub's CORS allowlist.
+    return {
+      endpoint: STAG_TELEMETRY_ENDPOINT,
+      enabled: false,
+    };
+  }
+
   const configuredHub = process.env.NEXT_PUBLIC_HUB_URL?.trim();
   if (configuredHub) {
-    return {
-      endpoint: normalizeTelemetryEndpoint(configuredHub),
-      enabled: true,
-    };
+    const endpoint = normalizeTelemetryEndpoint(configuredHub);
+    if (isSupportedEndpoint(endpoint)) {
+      return { endpoint, enabled: false };
+    }
   }
 
   return {
     endpoint: PROD_TELEMETRY_ENDPOINT,
-    enabled: true,
+    enabled: false,
   };
 }
 
