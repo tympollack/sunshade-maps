@@ -16,7 +16,7 @@ import {
   type QueryOptions,
 } from "@/lib/gis/cagis";
 import { FEMA_FLOOD_HAZARD_ZONES_LAYER_ID } from "@/lib/gis/federal";
-import { toDecayState, type PatchworkNodeCollection, type PatchworkNodeSelection } from "@/lib/patchwork/nodes";
+import { featureToSelection, type PatchworkNodeCollection, type PatchworkNodeSelection } from "@/lib/patchwork/nodes";
 import { VALERIE_H3_RESOLUTION, type SentimentCellProperties } from "@/lib/valerie/sentiment";
 
 const FEMA_NFHL_MAPSERVER = "https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer";
@@ -258,12 +258,7 @@ export interface NearbyAudits {
 }
 
 export function collectionToSelections(collection: PatchworkNodeCollection): PatchworkNodeSelection[] {
-  return collection.features.map((f) => ({
-    ...f.properties,
-    decay_state: toDecayState(f.properties.decay_state),
-    lng: f.geometry.coordinates[0],
-    lat: f.geometry.coordinates[1],
-  }));
+  return collection.features.map(featureToSelection);
 }
 
 /** Verified PatchWork nodes around the parcel (within {@link AUDIT_PAD_DEGREES} of its bounds). */

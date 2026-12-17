@@ -5,6 +5,7 @@ import {
   nodesToFeatureCollection,
   parseBBoxParam,
   parseDecayFilter,
+  type DecayState,
   type NodeRow,
 } from "@/lib/patchwork/nodes";
 
@@ -35,13 +36,25 @@ export async function GET(request: Request) {
   if (!supabase) return json({ error: "Spatial backend is not configured" }, 503);
 
   const [west, south, east, north] = parsed.bbox;
-  const { data, error } = await supabase.schema("patchwork").rpc("nodes_in_bbox", {
+  const rpcArgs: {
+    p_west: number;
+    p_south: number;
+    p_east: number;
+    p_north: number;
+    p_limit: number;
+    p_decay_states?: DecayState[];
+  } = {
     p_west: west,
     p_south: south,
     p_east: east,
     p_north: north,
+    // Request one extra row as a probe so `truncated` reflects the filtered feed result.
     p_limit: NODES_MAX_ROWS + 1,
-  });
+  };
+  if (decay.states) {
+    rpcArgs.p_decay_states = [...decay.states];
+  }
+  const { data, error } = await supabase.schema("patchwork").rpc("nodes_in_bbox", rpcArgs);
   if (error) {
     console.error("[maps-web] verified-nodes.geojson: patchwork.nodes_in_bbox failed:", error.message);
     return json({ error: "Failed to load PatchWork nodes" }, 502);

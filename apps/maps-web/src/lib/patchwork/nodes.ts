@@ -164,3 +164,44 @@ export function filterByDecay(collection: PatchworkNodeCollection, states: Reado
   if (!states) return collection;
   return { ...collection, features: collection.features.filter((f) => states.has(f.properties.decay_state)) };
 }
+
+/** Converts an unrounded GeoJSON node feature into an Inspector selection. */
+export function featureToSelection(feature: PatchworkNodeFeature): PatchworkNodeSelection {
+  const [lng, lat] = feature.geometry.coordinates;
+  return {
+    ...feature.properties,
+    decay_state: toDecayState(feature.properties.decay_state),
+    lng,
+    lat,
+  };
+}
+
+/**
+ * Resolves a clicked MapLibre rendered feature against the original GeoJSON features by `node_id`
+ * so tile-coordinate quantization in `queryRenderedFeatures` never shifts parcel snapping or Field
+ * Verify coordinates. Falls back to the rendered coordinates if the feature is absent from the index.
+ */
+export function resolveClickedNodeSelection(
+  props: Record<string, unknown>,
+  renderedLngLat: readonly [number, number],
+  featuresById: ReadonlyMap<string, PatchworkNodeFeature>,
+): PatchworkNodeSelection | null {
+  if (typeof props.node_id !== "string") return null;
+  const original = featuresById.get(props.node_id);
+  if (original) return featureToSelection(original);
+  const str = (v: unknown) => (typeof v === "string" && v.length > 0 ? v : null);
+  const az = typeof props.az_heading === "number" && Number.isFinite(props.az_heading) ? props.az_heading : null;
+  const decay = toDecayState(props.decay_state);
+  return {
+    node_id: props.node_id,
+    decay_state: decay,
+    severity: typeof props.severity === "number" ? props.severity : 0,
+    expires_at_yellow: str(props.expires_at_yellow),
+    expires_at_red: str(props.expires_at_red),
+    verification_hash: str(props.verification_hash),
+    verified_at: str(props.verified_at),
+    az_heading: az,
+    lng: renderedLngLat[0],
+    lat: renderedLngLat[1],
+  };
+}
