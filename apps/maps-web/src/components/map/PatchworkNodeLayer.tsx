@@ -6,9 +6,9 @@ import { BLUEPRINT } from "@/lib/theme";
 import { bboxContains, isAbortError, normalizeViewport, padBBox, queryParcelAtPoint, type BBox } from "@/lib/gis/cagis";
 import {
   DECAY_COLORS,
-  toDecayState,
+  resolveClickedNodeSelection,
   type PatchworkNodeCollection,
-  type PatchworkNodeSelection,
+  type PatchworkNodeFeature,
 } from "@/lib/patchwork/nodes";
 import { LayerPanel } from "@/components/hud/LayerPanel";
 import { useInspector } from "./InspectorContext";
@@ -71,26 +71,6 @@ function isNodeCollection(body: unknown): body is PatchworkNodeCollection {
     (body as { type?: unknown }).type === "FeatureCollection" &&
     Array.isArray((body as { features?: unknown }).features)
   );
-}
-
-/** MapLibre drops/serialises feature properties; normalise back to our selection shape. */
-function toSelection(props: Record<string, unknown>, lng: number, lat: number): PatchworkNodeSelection | null {
-  if (typeof props.node_id !== "string") return null;
-  const str = (v: unknown) => (typeof v === "string" && v.length > 0 ? v : null);
-  const az = typeof props.az_heading === "number" && Number.isFinite(props.az_heading) ? props.az_heading : null;
-  const decay = toDecayState(props.decay_state);
-  return {
-    node_id: props.node_id,
-    decay_state: decay,
-    severity: typeof props.severity === "number" ? props.severity : 0,
-    expires_at_yellow: str(props.expires_at_yellow),
-    expires_at_red: str(props.expires_at_red),
-    verification_hash: str(props.verification_hash),
-    verified_at: str(props.verified_at),
-    az_heading: az,
-    lng,
-    lat,
-  };
 }
 
 /**
@@ -208,6 +188,7 @@ export function PatchworkNodeLayer() {
     let debounce: ReturnType<typeof setTimeout> | undefined;
     let disposed = false;
     let hasDecaying = false;
+    const nodesById = new Map<string, PatchworkNodeFeature>();
 
     const source = () => activeMap.getSource(SOURCE) as GeoJSONSource | undefined;
 
@@ -218,6 +199,7 @@ export function PatchworkNodeLayer() {
         if (loaded) {
           loaded = null;
           hasDecaying = false;
+          nodesById.clear();
           source()?.setData(EMPTY);
         }
         if (!disposed) setStatus({ state: "below-min-zoom" });
@@ -246,6 +228,10 @@ export function PatchworkNodeLayer() {
 
         loaded = { bbox, at: Date.now() };
         hasDecaying = body.features.some((f) => f.properties.severity >= 2);
+        nodesById.clear();
+        for (const feature of body.features) {
+          nodesById.set(feature.properties.node_id, feature);
+        }
         source()?.setData(body);
         setStatus({ state: "loaded", count: body.features.length, truncated: body.truncated });
       } catch (error) {
@@ -316,18 +302,21 @@ export function PatchworkNodeLayer() {
       }
 
       if (hit.geometry.type !== "Point") return;
-      const [lng, lat] = hit.geometry.coordinates as [number, number];
-      const selection = toSelection(hit.properties ?? {}, lng, lat);
+      const selection = resolveClickedNodeSelection(
+        hit.properties ?? {},
+        hit.geometry.coordinates as [number, number],
+        nodesById,
+      );
       if (!selection) return;
 
       setSelectedNode(selection);
       activeMap.setFilter(SELECTED, ["==", ["get", "node_id"], selection.node_id]);
 
-      // Highlight the county parcel this node intersects.
+      // Highlight the county parcel this node intersects using its recorded coordinates.
       parcelController?.abort();
       const pc = new AbortController();
       parcelController = pc;
-      queryParcelAtPoint({ lng, lat }, { signal: pc.signal })
+      queryParcelAtPoint({ lng: selection.lng, lat: selection.lat }, { signal: pc.signal })
         .then((parcel) => {
           if (pc.signal.aborted) return;
           const target = activeMap.getSource(PARCEL_SOURCE) as GeoJSONSource | undefined;

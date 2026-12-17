@@ -7,9 +7,11 @@ import {
   nodesToFeatureCollection,
   parseBBoxParam,
   parseDecayFilter,
+  resolveClickedNodeSelection,
   toDecayState,
   type NodeRow,
 } from "./nodes";
+import { resolveParcelSnap } from "./snap";
 
 function row(overrides: Partial<NodeRow> = {}): NodeRow {
   return {
@@ -131,5 +133,43 @@ describe("decay filter", () => {
     const filtered = filterByDecay(fc, new Set(["red"]));
     expect(filtered.features.map((f) => f.properties.node_id)).toEqual(["b"]);
     expect(filterByDecay(fc, null)).toBe(fc);
+  });
+});
+
+describe("resolveClickedNodeSelection", () => {
+  it("preserves exact recorded coordinates instead of tile-rounded MapLibre click coordinates", () => {
+    // Parcel west edge is at lng -84.52; node sits ~13 m west of it (within the 15 m snap cutoff).
+    const parcel: GeoJSON.Feature<GeoJSON.Polygon> = {
+      type: "Feature",
+      properties: {},
+      geometry: {
+        type: "Polygon",
+        coordinates: [[[-84.52, 39.1], [-84.51, 39.1], [-84.51, 39.11], [-84.52, 39.11], [-84.52, 39.1]]],
+      },
+    };
+    const recorded = row({ node_id: "node-13m", longitude: -84.52015, latitude: 39.105 });
+    const fc = nodesToFeatureCollection([recorded]);
+    const index = new Map(fc.features.map((f) => [f.properties.node_id, f]));
+
+    // Simulate zoom-9 vector-tile quantization shifting the rendered click 4 m further west (past 15 m).
+    const tileRoundedCoords: [number, number] = [-84.5202, 39.105];
+    expect(resolveParcelSnap({ lng: tileRoundedCoords[0], lat: tileRoundedCoords[1] }, [parcel]).kind).toBe("none");
+
+    const selection = resolveClickedNodeSelection({ node_id: "node-13m" }, tileRoundedCoords, index);
+    expect(selection).not.toBeNull();
+    expect(selection?.lng).toBe(recorded.longitude);
+    expect(selection?.lat).toBe(recorded.latitude);
+    expect(resolveParcelSnap({ lng: selection!.lng, lat: selection!.lat }, [parcel]).kind).toBe("resolved");
+  });
+
+  it("falls back to rendered coordinates when the feature is not indexed, and rejects missing node_id", () => {
+    const empty = new Map();
+    expect(resolveClickedNodeSelection({}, [-84.51, 39.1], empty)).toBeNull();
+    expect(resolveClickedNodeSelection({ node_id: "n-fallback", decay_state: "yellow" }, [-84.51, 39.1], empty)).toMatchObject({
+      node_id: "n-fallback",
+      decay_state: "yellow",
+      lng: -84.51,
+      lat: 39.1,
+    });
   });
 });
