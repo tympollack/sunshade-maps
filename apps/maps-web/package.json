@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@digitalcanopy/analytics": "^0.3.0",
+    "@digitalcanopy/security": "^0.2.0",
     "@sunshade/spatial": "*",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.58.0",
