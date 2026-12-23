@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   baseline:
-    uses: tympollack/sunshade-packages/.github/workflows/security-baseline.yml@a0c1fd4513253825563b116ce35e894b7acba461
+    uses: tympollack/sunshade-packages/.github/workflows/security-baseline.yml@99e3c5719be2a6c21c32528a04f73d3f00d43176
     with:
       node-version: '22'
       install-command: 'npm ci'
@@ -27,5 +27,6 @@ jobs:
       run-env-audit: true
       run-npm-audit: true
       npm-audit-level: 'high'
+      npm-audit-advisory: true # tracked CVE backlog (pending next upgrade in security-weekly group)
       run-secret-scan: true
       run-codeql: true

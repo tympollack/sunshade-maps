@@ -1,7 +1,9 @@
 version: 2
 updates:
   - package-ecosystem: npm
-    directory: /
+    directories:
+      - "/"
+      - "/apps/maps-web"
     target-branch: staging
     schedule:
       interval: weekly
