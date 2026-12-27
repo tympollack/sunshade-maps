@@ -9,7 +9,6 @@ const cspDirectives = createSunshadeCspDirectives({
     "wss://*.sunshade.icu",
     "https://tiles.openfreemap.org",
     "https://cagisonline.hamilton-co.org",
-    "https://elevation.nationalmap.gov",
     "https://hazards.fema.gov",
   ],
   additionalFontSrc: ["https://tiles.openfreemap.org"],

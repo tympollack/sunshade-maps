@@ -2,15 +2,16 @@ import { describe, expect, it } from "vitest";
 import {
   FEDERAL_LAYERS,
   FEMA_FLOOD_HAZARD_ZONES_LAYER_ID,
+  USGS_3DEP_PROXY_PATH,
   defaultFederalVisibility,
 } from "./federal";
 
 describe("federal layer configs", () => {
-  it("has unique ids and https tile templates carrying the epsg-3857 bbox token", () => {
+  it("has unique ids and safe tile templates carrying the epsg-3857 bbox token", () => {
     const ids = FEDERAL_LAYERS.map((l) => l.id);
     expect(new Set(ids).size).toBe(ids.length);
     for (const layer of FEDERAL_LAYERS) {
-      expect(layer.tileUrl.startsWith("https://")).toBe(true);
+      expect(layer.tileUrl.startsWith("https://") || layer.tileUrl.startsWith("/api/v1/tiles/")).toBe(true);
       expect(layer.tileUrl).toContain("{bbox-epsg-3857}");
       expect(layer.minZoom).toBeLessThan(layer.maxZoom);
       expect(layer.opacity).toBeGreaterThan(0);
@@ -25,10 +26,11 @@ describe("federal layer configs", () => {
     expect(flood?.tileUrl).toContain("transparent=true");
   });
 
-  it("builds 3DEP WMS 1.3.0 GetMap templates with an unencoded bbox token", () => {
+  it("routes 3DEP WMS 1.3.0 GetMap templates through the same-origin proxy with an unencoded bbox token", () => {
     for (const id of ["slope", "contours"] as const) {
       const layer = FEDERAL_LAYERS.find((l) => l.id === id);
-      expect(layer?.tileUrl).toContain("elevation.nationalmap.gov/arcgis/services/3DEPElevation/ImageServer/WMSServer");
+      expect(layer?.tileUrl.startsWith(`${USGS_3DEP_PROXY_PATH}?`)).toBe(true);
+      expect(layer?.tileUrl).not.toContain("elevation.nationalmap.gov");
       expect(layer?.tileUrl).toContain("version=1.3.0");
       expect(layer?.tileUrl).toContain("crs=EPSG%3A3857");
       expect(layer?.tileUrl.endsWith("&bbox={bbox-epsg-3857}")).toBe(true);

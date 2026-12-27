@@ -1,10 +1,10 @@
 /**
  * Universal federal baseline raster feeds (nationwide, no per-county registry needed):
- *   - USGS 3DEP elevation products (slope + contours) via the National Map WMS
+ *   - USGS 3DEP elevation products (slope + contours) proxied same-origin via `/api/v1/tiles/usgs-3dep`
  *   - FEMA National Flood Hazard Layer (NFHL) 100-year flood zones via ArcGIS `export`
  *
- * Endpoints verified live: both return `image/png` tiles and send permissive CORS headers
- * (3DEP `Access-Control-Allow-Origin: *`; FEMA reflects the request origin).
+ * USGS 3DEP WMS requests are routed through the same-origin proxy to eliminate browser CORS blocks
+ * when the National Map CDN returns errors without `Access-Control-Allow-Origin`.
  * Framework-free so it is unit testable in node.
  */
 
@@ -26,7 +26,7 @@ export interface FederalLayerConfig {
   attribution: string;
 }
 
-const USGS_3DEP_WMS = "https://elevation.nationalmap.gov/arcgis/services/3DEPElevation/ImageServer/WMSServer";
+export const USGS_3DEP_PROXY_PATH = "/api/v1/tiles/usgs-3dep";
 const FEMA_NFHL_MAPSERVER = "https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer";
 
 /** FEMA NFHL sublayer "Flood Hazard Zones" (verified against the service directory). */
@@ -46,7 +46,7 @@ function threeDepWmsTemplate(layerName: string): string {
     transparent: "true",
   });
   // The bbox token must stay literal (URLSearchParams would percent-encode the braces).
-  return `${USGS_3DEP_WMS}?${params.toString()}&bbox={bbox-epsg-3857}`;
+  return `${USGS_3DEP_PROXY_PATH}?${params.toString()}&bbox={bbox-epsg-3857}`;
 }
 
 export const FEDERAL_LAYERS: readonly FederalLayerConfig[] = [
