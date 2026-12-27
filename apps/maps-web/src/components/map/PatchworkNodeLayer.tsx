@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { ExpressionSpecification, GeoJSONSource, MapMouseEvent } from "maplibre-gl";
 import { BLUEPRINT } from "@/lib/theme";
 import { bboxContains, isAbortError, normalizeViewport, padBBox, queryParcelAtPoint, type BBox } from "@/lib/gis/cagis";
+import { RetryBackoff } from "@/lib/map/backoff";
 import {
   DECAY_COLORS,
   resolveClickedNodeSelection,
@@ -183,6 +184,7 @@ export function PatchworkNodeLayer() {
     });
 
     // ─── Viewport loading ────────────────────────────────────────────────
+    const backoff = new RetryBackoff({ baseDelayMs: 2_000, maxDelayMs: 16_000, maxFailures: 3 });
     let loaded: { bbox: BBox; at: number } | null = null;
     let controller: AbortController | undefined;
     let debounce: ReturnType<typeof setTimeout> | undefined;
@@ -192,7 +194,7 @@ export function PatchworkNodeLayer() {
 
     const source = () => activeMap.getSource(SOURCE) as GeoJSONSource | undefined;
 
-    const load = async () => {
+    const load = async (force = false) => {
       const zoom = activeMap.getZoom();
       if (zoom < MIN_ZOOM) {
         controller?.abort();
@@ -206,9 +208,11 @@ export function PatchworkNodeLayer() {
         return;
       }
 
+      if (!force && !backoff.canAttempt()) return;
+
       const b = activeMap.getBounds();
       const viewport = normalizeViewport(b.getWest(), b.getSouth(), b.getEast(), b.getNorth());
-      if (loaded && bboxContains(loaded.bbox, viewport) && Date.now() - loaded.at < MAX_DATA_AGE_MS) return;
+      if (!force && loaded && bboxContains(loaded.bbox, viewport) && Date.now() - loaded.at < MAX_DATA_AGE_MS) return;
 
       controller?.abort();
       const current = new AbortController();
@@ -226,6 +230,7 @@ export function PatchworkNodeLayer() {
         if (!isNodeCollection(body)) throw new Error("Node API returned an unexpected payload");
         if (current.signal.aborted || disposed) return;
 
+        backoff.reset();
         loaded = { bbox, at: Date.now() };
         hasDecaying = body.features.some((f) => f.properties.severity >= 2);
         nodesById.clear();
@@ -236,22 +241,33 @@ export function PatchworkNodeLayer() {
         setStatus({ state: "loaded", count: body.features.length, truncated: body.truncated });
       } catch (error) {
         if (isAbortError(error) || current.signal.aborted) return;
-        console.error("[maps-web] PatchWork node query failed:", error);
+        const delay = backoff.recordFailure();
+        if (backoff.failureCount === 1 || delay === null) {
+          console.warn(
+            delay === null
+              ? "[maps-web] PatchWork node query failed (max retries reached; pausing):"
+              : "[maps-web] PatchWork node query failed (retrying with backoff):",
+            error,
+          );
+        }
         if (!disposed) setStatus({ state: "error" });
       }
     };
 
     const scheduleLoad = () => {
+      controller?.abort();
       clearTimeout(debounce);
-      debounce = setTimeout(() => void load(), FETCH_DEBOUNCE_MS);
+      if (backoff.exhausted) return;
+      const wait = Math.max(FETCH_DEBOUNCE_MS, backoff.remainingMs());
+      debounce = setTimeout(() => void load(), wait);
     };
     activeMap.on("moveend", scheduleLoad);
     void load();
 
     // A stationary map must still pick up nodes that cross their yellow/red expiry, so re-check
-    // at half the data-age window (load() is a no-op while the cached window is still fresh).
+    // at half the data-age window (load() is a no-op while cached or in error backoff).
     const refreshTimer = setInterval(() => {
-      if (!document.hidden) void load();
+      if (!document.hidden && !backoff.exhausted) void load();
     }, MAX_DATA_AGE_MS / 2);
 
     // ─── Pulse animation (decaying nodes only; honours reduced motion) ───
