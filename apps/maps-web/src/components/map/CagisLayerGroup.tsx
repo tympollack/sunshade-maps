@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Popup, type GeoJSONSource, type MapMouseEvent } from "maplibre-gl";
 import { BLUEPRINT } from "@/lib/theme";
+import { extractHttpStatus, formatLayerErrorBadge } from "@/lib/map/layerHealth";
 import {
   CAGIS_LAYERS,
   bboxContains,
@@ -36,7 +37,7 @@ type LayerStatus =
   | { state: "below-min-zoom" }
   | { state: "loading" }
   | { state: "loaded"; count: number; truncated: boolean }
-  | { state: "error"; message: string };
+  | { state: "error"; message: string; httpStatus: number | null };
 
 type StatusMap = Record<CagisLayerKey, LayerStatus>;
 
@@ -59,6 +60,7 @@ interface LoadedWindow {
 export function CagisLayerGroup() {
   const { map, selectedParcel, setSelectedParcel } = useInspector();
   const [status, setStatus] = useState<StatusMap>(INITIAL_STATUS);
+  const retryRef = useRef<((key: CagisLayerKey) => void) | null>(null);
 
   // The Inspector drawer can clear the selection from outside this component; drop the outline too.
   useEffect(() => {
@@ -175,8 +177,17 @@ export function CagisLayerGroup() {
         if (isAbortError(error) || controller.signal.aborted) return;
         // Keep whatever is already drawn; surface the failure instead of faking an empty result.
         console.error(`[maps-web] CAGIS ${key} query failed:`, error);
-        patchStatus(key, { state: "error", message: error instanceof Error ? error.message : "Query failed" });
+        patchStatus(key, {
+          state: "error",
+          message: error instanceof Error ? error.message : "Query failed",
+          httpStatus: extractHttpStatus(error),
+        });
       }
+    };
+
+    retryRef.current = (key: CagisLayerKey) => {
+      delete loaded[key];
+      void loadLayer(key);
     };
 
     const loadAll = () => {
@@ -269,6 +280,7 @@ export function CagisLayerGroup() {
 
     return () => {
       disposed = true;
+      retryRef.current = null;
       clearTimeout(debounce);
       zoningController?.abort();
       Object.values(controllers).forEach((c) => c?.abort());
@@ -296,13 +308,41 @@ export function CagisLayerGroup() {
   return (
     <LayerPanel interactive>
       <div className="hud-label">CAGIS · Hamilton Co.</div>
-      <ul className="mt-1 space-y-0.5">
-        {(Object.keys(CAGIS_LAYERS) as CagisLayerKey[]).map((key) => (
-          <li key={key} className="flex justify-between gap-3 text-ink-muted">
-            <span>{CAGIS_LAYERS[key].label}</span>
-            <span className="tabular-nums text-ink">{describe(key, status[key])}</span>
-          </li>
-        ))}
+      <ul className="mt-1 space-y-1">
+        {(Object.keys(CAGIS_LAYERS) as CagisLayerKey[]).map((key) => {
+          const layerStatus = status[key];
+          const minZoom = CAGIS_LAYERS[key].minZoom;
+          return (
+            <li key={key} className="flex items-center justify-between gap-2 text-ink-muted">
+              <span>{CAGIS_LAYERS[key].label}</span>
+              {layerStatus.state === "below-min-zoom" ? (
+                <button
+                  type="button"
+                  onClick={() => map.easeTo({ zoom: minZoom, duration: 400 })}
+                  className="tabular-nums text-cyan underline-offset-2 hover:underline"
+                  title={`Zoom to Z ${minZoom.toFixed(2)}`}
+                >
+                  {`zoom ≥ ${minZoom}`}
+                </button>
+              ) : layerStatus.state === "error" ? (
+                <span className="flex items-center gap-1 text-[10px]">
+                  <span className="border border-amber-400/50 bg-amber-950/50 px-1 py-0.5 text-amber-300">
+                    {formatLayerErrorBadge(layerStatus.httpStatus)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => retryRef.current?.(key)}
+                    className="border border-cyan/60 px-1 py-0.5 uppercase tracking-wider text-cyan hover:bg-cyan/15"
+                  >
+                    Retry
+                  </button>
+                </span>
+              ) : (
+                <span className="tabular-nums text-ink">{describe(key, layerStatus)}</span>
+              )}
+            </li>
+          );
+        })}
       </ul>
     </LayerPanel>
   );
@@ -319,6 +359,6 @@ function describe(key: CagisLayerKey, s: LayerStatus): string {
     case "loaded":
       return s.truncated ? `${s.count}+ (capped)` : String(s.count);
     case "error":
-      return "unavailable";
+      return formatLayerErrorBadge(s.httpStatus);
   }
 }

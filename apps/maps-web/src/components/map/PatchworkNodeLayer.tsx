@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ExpressionSpecification, GeoJSONSource, MapMouseEvent } from "maplibre-gl";
 import { BLUEPRINT } from "@/lib/theme";
 import { bboxContains, isAbortError, normalizeViewport, padBBox, queryParcelAtPoint, type BBox } from "@/lib/gis/cagis";
 import { RetryBackoff } from "@/lib/map/backoff";
+import { extractHttpStatus, formatLayerErrorBadge } from "@/lib/map/layerHealth";
 import {
   DECAY_COLORS,
   resolveClickedNodeSelection,
@@ -63,7 +64,7 @@ type Status =
   | { state: "below-min-zoom" }
   | { state: "loading" }
   | { state: "loaded"; count: number; truncated: boolean }
-  | { state: "error" };
+  | { state: "error"; httpStatus: number | null };
 
 function isNodeCollection(body: unknown): body is PatchworkNodeCollection {
   return (
@@ -84,6 +85,7 @@ export function PatchworkNodeLayer() {
   const { map, selectedNode, setSelectedNode } = useInspector();
   const [status, setStatus] = useState<Status>({ state: "below-min-zoom" });
   const [visible, setVisible] = useState(true);
+  const retryRef = useRef<(() => void) | null>(null);
 
   // The Inspector drawer can clear the selection from outside this component; drop the node
   // highlight and the parcel outline too.
@@ -250,8 +252,13 @@ export function PatchworkNodeLayer() {
             error,
           );
         }
-        if (!disposed) setStatus({ state: "error" });
+        if (!disposed) setStatus({ state: "error", httpStatus: extractHttpStatus(error) });
       }
+    };
+
+    retryRef.current = () => {
+      backoff.reset();
+      void load(true);
     };
 
     const scheduleLoad = () => {
@@ -359,6 +366,7 @@ export function PatchworkNodeLayer() {
 
     return () => {
       disposed = true;
+      retryRef.current = null;
       clearTimeout(debounce);
       clearInterval(refreshTimer);
       cancelAnimationFrame(raf);
@@ -411,9 +419,33 @@ export function PatchworkNodeLayer() {
           ))}
         </ul>
       )}
-      <div className="mt-1 flex justify-between gap-3 text-ink-muted" aria-live="polite">
+      <div className="mt-1 flex items-center justify-between gap-2 text-ink-muted" aria-live="polite">
         <span>In view</span>
-        <span className="tabular-nums text-ink">{describe(status)}</span>
+        {status.state === "error" ? (
+          <span className="flex items-center gap-1.5 text-[10px]">
+            <span className="border border-amber-400/50 bg-amber-950/50 px-1.5 py-0.5 text-amber-300">
+              {formatLayerErrorBadge(status.httpStatus)}
+            </span>
+            <button
+              type="button"
+              onClick={() => retryRef.current?.()}
+              className="border border-cyan/60 px-1.5 py-0.5 uppercase tracking-wider text-cyan hover:bg-cyan/15"
+            >
+              Retry
+            </button>
+          </span>
+        ) : status.state === "below-min-zoom" ? (
+          <button
+            type="button"
+            onClick={() => map.easeTo({ zoom: MIN_ZOOM, duration: 400 })}
+            className="tabular-nums text-cyan underline-offset-2 hover:underline"
+            title={`Zoom to Z ${MIN_ZOOM.toFixed(2)}`}
+          >
+            {`zoom ≥ ${MIN_ZOOM}`}
+          </button>
+        ) : (
+          <span className="tabular-nums text-ink">{describe(status)}</span>
+        )}
       </div>
     </LayerPanel>
   );
@@ -430,6 +462,6 @@ function describe(s: Status): string {
     case "loaded":
       return s.truncated ? `${s.count}+ (capped)` : String(s.count);
     case "error":
-      return "unavailable";
+      return formatLayerErrorBadge(s.httpStatus);
   }
 }
