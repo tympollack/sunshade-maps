@@ -5,6 +5,7 @@ import type { ExpressionSpecification, GeoJSONSource, MapMouseEvent } from "mapl
 import { BLUEPRINT } from "@/lib/theme";
 import { bboxContains, isAbortError, normalizeViewport, padBBox, queryParcelAtPoint, type BBox } from "@/lib/gis/cagis";
 import { RetryBackoff } from "@/lib/map/backoff";
+import { claimMapClick } from "@/lib/map/clickGuard";
 import { extractHttpStatus, formatLayerErrorBadge } from "@/lib/map/layerHealth";
 import {
   DECAY_COLORS,
@@ -188,6 +189,7 @@ export function PatchworkNodeLayer() {
     // ─── Viewport loading ────────────────────────────────────────────────
     const backoff = new RetryBackoff({ baseDelayMs: 2_000, maxDelayMs: 16_000, maxFailures: 3 });
     let loaded: { bbox: BBox; at: number } | null = null;
+    let lastError: { httpStatus: number | null } | null = null;
     let controller: AbortController | undefined;
     let debounce: ReturnType<typeof setTimeout> | undefined;
     let disposed = false;
@@ -196,21 +198,30 @@ export function PatchworkNodeLayer() {
 
     const source = () => activeMap.getSource(SOURCE) as GeoJSONSource | undefined;
 
+    const clearLoadedData = () => {
+      loaded = null;
+      hasDecaying = false;
+      nodesById.clear();
+      source()?.setData(EMPTY);
+    };
+
+    const enforceMinZoom = (): boolean => {
+      if (activeMap.getZoom() >= MIN_ZOOM) return false;
+      controller?.abort();
+      if (loaded) clearLoadedData();
+      if (!disposed) setStatus({ state: "below-min-zoom" });
+      return true;
+    };
+
     const load = async (force = false) => {
-      const zoom = activeMap.getZoom();
-      if (zoom < MIN_ZOOM) {
-        controller?.abort();
-        if (loaded) {
-          loaded = null;
-          hasDecaying = false;
-          nodesById.clear();
-          source()?.setData(EMPTY);
+      if (enforceMinZoom()) return;
+
+      if (!force && !backoff.canAttempt()) {
+        if (lastError && !disposed) {
+          setStatus({ state: "error", httpStatus: lastError.httpStatus });
         }
-        if (!disposed) setStatus({ state: "below-min-zoom" });
         return;
       }
-
-      if (!force && !backoff.canAttempt()) return;
 
       const b = activeMap.getBounds();
       const viewport = normalizeViewport(b.getWest(), b.getSouth(), b.getEast(), b.getNorth());
@@ -233,6 +244,7 @@ export function PatchworkNodeLayer() {
         if (current.signal.aborted || disposed) return;
 
         backoff.reset();
+        lastError = null;
         loaded = { bbox, at: Date.now() };
         hasDecaying = body.features.some((f) => f.properties.severity >= 2);
         nodesById.clear();
@@ -244,6 +256,8 @@ export function PatchworkNodeLayer() {
       } catch (error) {
         if (isAbortError(error) || current.signal.aborted) return;
         const delay = backoff.recordFailure();
+        const httpStatus = extractHttpStatus(error);
+        lastError = { httpStatus };
         if (backoff.failureCount === 1 || delay === null) {
           console.warn(
             delay === null
@@ -252,19 +266,27 @@ export function PatchworkNodeLayer() {
             error,
           );
         }
-        if (!disposed) setStatus({ state: "error", httpStatus: extractHttpStatus(error) });
+        if (!disposed) setStatus({ state: "error", httpStatus });
       }
     };
 
     retryRef.current = () => {
       backoff.reset();
+      lastError = null;
       void load(true);
     };
 
     const scheduleLoad = () => {
       controller?.abort();
       clearTimeout(debounce);
-      if (backoff.exhausted) return;
+      // Always enforce the minimum-zoom clearing rule even when network retries are paused.
+      if (enforceMinZoom()) return;
+      if (backoff.exhausted) {
+        if (lastError && !disposed) {
+          setStatus({ state: "error", httpStatus: lastError.httpStatus });
+        }
+        return;
+      }
       const wait = Math.max(FETCH_DEBOUNCE_MS, backoff.remainingMs());
       debounce = setTimeout(() => void load(), wait);
     };
@@ -316,6 +338,8 @@ export function PatchworkNodeLayer() {
       if (hit.layer.id === CLUSTERS) {
         const clusterId = hit.properties?.cluster_id;
         if (typeof clusterId !== "number" || hit.geometry.type !== "Point") return;
+        // Claim the click synchronously so MapCanvas's delayed pan-to-click glide never cuts short the zoom.
+        claimMapClick(e.originalEvent);
         const center = hit.geometry.coordinates as [number, number];
         source()
           ?.getClusterExpansionZoom(clusterId)

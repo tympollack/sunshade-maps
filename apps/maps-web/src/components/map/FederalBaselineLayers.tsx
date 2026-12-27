@@ -52,7 +52,6 @@ function FederalRasterLayer({
     }
     const sourceId = `federal-${config.id}`;
     const layerId = `federal-${config.id}-raster`;
-    let hadError = false;
 
     onClearError(config.id);
 
@@ -69,23 +68,17 @@ function FederalRasterLayer({
       firstExisting(map),
     );
 
+    // Retain tile failures until the user explicitly retries or disables the layer;
+    // MapLibre emits isSourceLoaded=true even when individual tiles failed.
     const handleError = (event: { sourceId?: string; error?: unknown }) => {
       if (event.sourceId !== sourceId) return;
-      hadError = true;
       onError(config.id, extractHttpStatus(event.error));
-    };
-    const handleSourceData = (event: { sourceId?: string; isSourceLoaded?: boolean }) => {
-      if (event.sourceId !== sourceId || !event.isSourceLoaded || !hadError) return;
-      hadError = false;
-      onClearError(config.id);
     };
 
     map.on("error", handleError);
-    map.on("sourcedata", handleSourceData);
 
     return () => {
       map.off("error", handleError);
-      map.off("sourcedata", handleSourceData);
       // The map may already be torn down (MapCanvas removes it on unmount).
       if (!map.getStyle()) return;
       if (map.getLayer(layerId)) map.removeLayer(layerId);

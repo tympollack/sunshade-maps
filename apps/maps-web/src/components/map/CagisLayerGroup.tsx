@@ -140,7 +140,7 @@ export function CagisLayerGroup() {
       source?.setData(data);
     };
 
-    const loadLayer = async (key: CagisLayerKey) => {
+    const loadLayer = async (key: CagisLayerKey, force = false) => {
       const layer = CAGIS_LAYERS[key];
       const zoom = activeMap.getZoom();
 
@@ -157,7 +157,7 @@ export function CagisLayerGroup() {
       const bounds = activeMap.getBounds();
       const viewport = normalizeViewport(bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth());
       const current = loaded[key];
-      if (current && bboxContains(current.bbox, viewport) && Math.abs(current.zoom - zoom) < ZOOM_REFETCH_DELTA) {
+      if (!force && current && bboxContains(current.bbox, viewport) && Math.abs(current.zoom - zoom) < ZOOM_REFETCH_DELTA) {
         return;
       }
 
@@ -186,8 +186,8 @@ export function CagisLayerGroup() {
     };
 
     retryRef.current = (key: CagisLayerKey) => {
-      delete loaded[key];
-      void loadLayer(key);
+      // Force reload without deleting loaded[key] so the low-zoom check can still clear drawn features if retry fails.
+      void loadLayer(key, true);
     };
 
     const loadAll = () => {

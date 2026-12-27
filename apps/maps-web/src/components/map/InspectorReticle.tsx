@@ -54,8 +54,14 @@ export function InspectorReticle() {
         </div>
       </div>
 
-      {/* Interactive readout */}
-      <div className="hud-panel pointer-events-auto absolute bottom-4 left-4 min-w-56 px-3 py-2 font-mono text-xs">
+      {/* Interactive readout — lifts above the layer stack when editing so buttons remain reachable on narrow phones */}
+      <div
+        className={
+          editing
+            ? "hud-panel pointer-events-auto absolute inset-x-4 top-20 z-30 mx-auto max-w-xs px-3 py-2 font-mono text-xs sm:inset-x-auto sm:bottom-4 sm:left-4 sm:top-auto sm:mx-0 sm:min-w-56"
+            : "hud-panel pointer-events-auto absolute bottom-4 left-4 min-w-56 px-3 py-2 font-mono text-xs"
+        }
+      >
         <div className="hud-label">Inspector Reticle</div>
 
         {editing ? (

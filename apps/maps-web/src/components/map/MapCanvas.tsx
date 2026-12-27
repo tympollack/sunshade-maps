@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { Map as MapLibreMap, setWorkerUrl, type MapMouseEvent } from "maplibre-gl";
 import { blueprintStyle, DEFAULT_VIEW, MAP_ZOOM_LIMITS } from "@/lib/map/blueprintStyle";
+import { isMapClickClaimed, onMapClickClaimed } from "@/lib/map/clickGuard";
 import { wrapLng } from "@/lib/map/coordinates";
 import { useInspector } from "./InspectorContext";
 
@@ -56,18 +57,31 @@ export function MapCanvas() {
       setZoom(map.getZoom());
     };
 
-    // Delay single-click glide briefly and ignore multi-clicks so doubleClickZoom is never cancelled.
+    // Delay single-click glide briefly and ignore multi-clicks / claimed feature clicks
+    // (e.g. PatchWork cluster expansion) so those zoom animations are never cancelled.
     let clickGlideTimer: ReturnType<typeof setTimeout> | undefined;
-    const onClick = (e: MapMouseEvent) => {
+    let pendingClickEvent: Event | undefined;
+    const cancelGlide = () => {
       clearTimeout(clickGlideTimer);
-      if (e.originalEvent.detail > 1) return;
+      pendingClickEvent = undefined;
+    };
+    const unsubscribeClaim = onMapClickClaimed((claimed) => {
+      if (pendingClickEvent === claimed) cancelGlide();
+    });
+    const onClick = (e: MapMouseEvent) => {
+      cancelGlide();
+      const orig = e.originalEvent;
+      if (orig.detail > 1 || isMapClickClaimed(orig)) return;
       const target = e.lngLat;
+      pendingClickEvent = orig;
       clickGlideTimer = setTimeout(() => {
+        if (isMapClickClaimed(orig)) return;
+        pendingClickEvent = undefined;
         map.easeTo({ center: target, duration: 350 });
       }, CLICK_GLIDE_DELAY_MS);
     };
     const onDblClick = () => {
-      clearTimeout(clickGlideTimer);
+      cancelGlide();
     };
 
     const reportedSourceErrors = new Set<string>();
@@ -89,7 +103,8 @@ export function MapCanvas() {
     map.on("error", onError);
 
     return () => {
-      clearTimeout(clickGlideTimer);
+      cancelGlide();
+      unsubscribeClaim();
       map.off("error", onError);
       setMap(null);
       map.remove();
