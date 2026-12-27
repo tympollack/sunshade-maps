@@ -106,7 +106,7 @@ export function InspectorDrawer() {
   return (
     <aside
       aria-label="Parcel inspector"
-      className="hud-panel hud-drawer absolute bottom-20 left-4 top-24 flex w-80 max-w-[calc(100vw-2rem)] flex-col font-mono text-xs"
+      className="hud-panel hud-drawer pointer-events-auto absolute bottom-20 left-4 top-24 flex w-80 max-w-[calc(100vw-2rem)] flex-col font-mono text-xs"
     >
       <header className="flex items-start justify-between gap-2 px-3 py-2">
         <div>

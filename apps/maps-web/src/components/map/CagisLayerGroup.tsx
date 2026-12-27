@@ -294,7 +294,7 @@ export function CagisLayerGroup() {
   if (!map) return null;
 
   return (
-    <LayerPanel>
+    <LayerPanel interactive>
       <div className="hud-label">CAGIS · Hamilton Co.</div>
       <ul className="mt-1 space-y-0.5">
         {(Object.keys(CAGIS_LAYERS) as CagisLayerKey[]).map((key) => (

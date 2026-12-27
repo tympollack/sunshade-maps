@@ -7,7 +7,7 @@ export async function AuthBadge() {
   const hubUrl = getHubUrl();
 
   return (
-    <div className="hud-panel absolute right-4 top-4 px-3 py-2 font-mono text-xs">
+    <div className="hud-panel pointer-events-auto absolute right-4 top-4 px-3 py-2 font-mono text-xs">
       <div className="hud-label">Operator</div>
       {user ? (
         <div className="mt-1 max-w-56 truncate text-ink" title={user.email ?? user.id}>

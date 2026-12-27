@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { Map as MapLibreMap, setWorkerUrl, type MapMouseEvent } from "maplibre-gl";
-import { blueprintStyle, DEFAULT_VIEW } from "@/lib/map/blueprintStyle";
+import { blueprintStyle, DEFAULT_VIEW, MAP_ZOOM_LIMITS } from "@/lib/map/blueprintStyle";
 import { wrapLng } from "@/lib/map/coordinates";
 import { useInspector } from "./InspectorContext";
 
@@ -13,11 +13,13 @@ import { useInspector } from "./InspectorContext";
  */
 export const MAPLIBRE_WORKER_URL = "/maplibre/maplibre-gl-worker.mjs";
 
+const CLICK_GLIDE_DELAY_MS = 220;
+
 /**
  * Full-screen MapLibre GL canvas.
  *
- * Deliberately ships no NavigationControl / transit UI — interaction is driven
- * by the Inspector Reticle. React state is only updated on `moveend`/`click`
+ * Interaction stays responsive across scroll wheel, pinch, double-click, keyboard, and the
+ * explicit HUD controls in `MapControls`. React state is updated on `moveend`/`zoomend`
  * (never per frame) so the WebGL render loop stays at display refresh rate.
  */
 export function MapCanvas() {
@@ -35,6 +37,14 @@ export function MapCanvas() {
       style: blueprintStyle,
       center: DEFAULT_VIEW.center,
       zoom: DEFAULT_VIEW.zoom,
+      minZoom: MAP_ZOOM_LIMITS.minZoom,
+      maxZoom: MAP_ZOOM_LIMITS.maxZoom,
+      scrollZoom: true,
+      dragPan: true,
+      doubleClickZoom: true,
+      touchZoomRotate: true,
+      boxZoom: true,
+      keyboard: true,
       attributionControl: { compact: true },
       maxPitch: 60,
       fadeDuration: 0,
@@ -46,10 +56,26 @@ export function MapCanvas() {
       setZoom(map.getZoom());
     };
 
-    // Click: glide the clicked point under the reticle; moveend then captures it.
-    // Feature layers (parcels etc.) handle their own clicks and still trigger this glide.
+    // Delay single-click glide briefly and ignore multi-clicks so doubleClickZoom is never cancelled.
+    let clickGlideTimer: ReturnType<typeof setTimeout> | undefined;
     const onClick = (e: MapMouseEvent) => {
-      map.easeTo({ center: e.lngLat, duration: 350 });
+      clearTimeout(clickGlideTimer);
+      if (e.originalEvent.detail > 1) return;
+      const target = e.lngLat;
+      clickGlideTimer = setTimeout(() => {
+        map.easeTo({ center: target, duration: 350 });
+      }, CLICK_GLIDE_DELAY_MS);
+    };
+    const onDblClick = () => {
+      clearTimeout(clickGlideTimer);
+    };
+
+    const reportedSourceErrors = new Set<string>();
+    const onError = (event: { error?: unknown; sourceId?: string }) => {
+      const key = event.sourceId ?? "style";
+      if (reportedSourceErrors.has(key)) return;
+      reportedSourceErrors.add(key);
+      console.warn(`[maps-web] map source "${key}" error (degrading gracefully):`, event.error);
     };
 
     map.on("load", () => {
@@ -57,13 +83,26 @@ export function MapCanvas() {
       setMap(map);
     });
     map.on("moveend", captureCenter);
+    map.on("zoomend", captureCenter);
     map.on("click", onClick);
+    map.on("dblclick", onDblClick);
+    map.on("error", onError);
 
     return () => {
+      clearTimeout(clickGlideTimer);
+      map.off("error", onError);
       setMap(null);
       map.remove();
     };
   }, [setMap, setReticle, setZoom]);
 
-  return <div ref={containerRef} className="absolute inset-0" aria-label="Civic map canvas" role="region" />;
+  return (
+    <div
+      ref={containerRef}
+      className="absolute inset-0 h-full w-full"
+      style={{ touchAction: "none" }}
+      aria-label="Civic map canvas"
+      role="region"
+    />
+  );
 }

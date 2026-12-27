@@ -7,6 +7,7 @@ const cspDirectives = createSunshadeCspDirectives({
   additionalConnectSrc: [
     "https://*.sunshade.icu",
     "wss://*.sunshade.icu",
+    "https://*.basemaps.cartocdn.com",
     "https://tiles.openfreemap.org",
     "https://cagisonline.hamilton-co.org",
     "https://hazards.fema.gov",
