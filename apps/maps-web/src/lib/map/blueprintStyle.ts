@@ -9,14 +9,41 @@ const TILES_URL = process.env.NEXT_PUBLIC_MAP_TILES_URL ?? "https://tiles.openfr
 const GLYPHS_URL =
   process.env.NEXT_PUBLIC_MAP_GLYPHS_URL ?? "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf";
 
+/**
+ * Keyless dark raster basemap underlay (CARTO Dark Matter, CORS `*`).
+ * Guarantees visible streets, waterways, parks, and labels on initial load even if the
+ * OpenFreeMap vector source or glyphs are slow or blocked.
+ */
+export const BASEMAP_RASTER_TILES = [
+  "https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
+  "https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
+  "https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
+  "https://d.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
+] as const;
+
+export const MAP_ZOOM_LIMITS = {
+  minZoom: 4,
+  maxZoom: 20,
+} as const;
+
 const FONT = ["Noto Sans Regular"];
 
-/** Tech-Blueprint basemap: navy drafting sheet with cornflower linework. */
+/** Tech-Blueprint basemap: navy drafting sheet with dark raster underlay and cornflower linework. */
 export const blueprintStyle: StyleSpecification = {
   version: 8,
   name: "SunShade Tech-Blueprint",
   glyphs: GLYPHS_URL,
   sources: {
+    "basemap-raster": {
+      type: "raster",
+      tiles: [...BASEMAP_RASTER_TILES],
+      tileSize: 256,
+      minzoom: 0,
+      maxzoom: 20,
+      attribution:
+        '© <a href="https://carto.com/attributions" target="_blank" rel="noreferrer">CARTO</a> ' +
+        '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>',
+    },
     openmaptiles: {
       type: "vector",
       url: TILES_URL,
@@ -29,25 +56,36 @@ export const blueprintStyle: StyleSpecification = {
   layers: [
     { id: "background", type: "background", paint: { "background-color": BLUEPRINT.navy } },
     {
+      id: "basemap-raster-layer",
+      type: "raster",
+      source: "basemap-raster",
+      paint: {
+        "raster-opacity": 0.72,
+        "raster-brightness-max": 0.9,
+        "raster-contrast": 0.12,
+        "raster-saturation": -0.3,
+      },
+    },
+    {
       id: "park",
       type: "fill",
       source: "openmaptiles",
       "source-layer": "park",
-      paint: { "fill-color": BLUEPRINT.navyRaised, "fill-opacity": 0.6 },
+      paint: { "fill-color": BLUEPRINT.navyRaised, "fill-opacity": 0.35 },
     },
     {
       id: "water",
       type: "fill",
       source: "openmaptiles",
       "source-layer": "water",
-      paint: { "fill-color": BLUEPRINT.navyDeep, "fill-outline-color": BLUEPRINT.cornflower },
+      paint: { "fill-color": BLUEPRINT.navyDeep, "fill-opacity": 0.55, "fill-outline-color": BLUEPRINT.cornflower },
     },
     {
       id: "waterway",
       type: "line",
       source: "openmaptiles",
       "source-layer": "waterway",
-      paint: { "line-color": BLUEPRINT.cornflower, "line-opacity": 0.35, "line-width": 1 },
+      paint: { "line-color": BLUEPRINT.cornflower, "line-opacity": 0.4, "line-width": 1 },
     },
     {
       id: "building",
@@ -55,7 +93,7 @@ export const blueprintStyle: StyleSpecification = {
       source: "openmaptiles",
       "source-layer": "building",
       minzoom: 14,
-      paint: { "line-color": BLUEPRINT.cornflower, "line-opacity": 0.25, "line-width": 0.5 },
+      paint: { "line-color": BLUEPRINT.cornflower, "line-opacity": 0.3, "line-width": 0.5 },
     },
     {
       id: "road-minor",

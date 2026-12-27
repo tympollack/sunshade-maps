@@ -1,9 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ExpressionSpecification, GeoJSONSource, MapMouseEvent } from "maplibre-gl";
 import { BLUEPRINT } from "@/lib/theme";
 import { bboxContains, isAbortError, normalizeViewport, padBBox, queryParcelAtPoint, type BBox } from "@/lib/gis/cagis";
+import { RetryBackoff } from "@/lib/map/backoff";
+import { claimMapClick } from "@/lib/map/clickGuard";
+import { extractHttpStatus, formatLayerErrorBadge } from "@/lib/map/layerHealth";
 import {
   DECAY_COLORS,
   resolveClickedNodeSelection,
@@ -62,7 +65,7 @@ type Status =
   | { state: "below-min-zoom" }
   | { state: "loading" }
   | { state: "loaded"; count: number; truncated: boolean }
-  | { state: "error" };
+  | { state: "error"; httpStatus: number | null };
 
 function isNodeCollection(body: unknown): body is PatchworkNodeCollection {
   return (
@@ -83,6 +86,7 @@ export function PatchworkNodeLayer() {
   const { map, selectedNode, setSelectedNode } = useInspector();
   const [status, setStatus] = useState<Status>({ state: "below-min-zoom" });
   const [visible, setVisible] = useState(true);
+  const retryRef = useRef<(() => void) | null>(null);
 
   // The Inspector drawer can clear the selection from outside this component; drop the node
   // highlight and the parcel outline too.
@@ -183,7 +187,9 @@ export function PatchworkNodeLayer() {
     });
 
     // ─── Viewport loading ────────────────────────────────────────────────
+    const backoff = new RetryBackoff({ baseDelayMs: 2_000, maxDelayMs: 16_000, maxFailures: 3 });
     let loaded: { bbox: BBox; at: number } | null = null;
+    let lastError: { httpStatus: number | null } | null = null;
     let controller: AbortController | undefined;
     let debounce: ReturnType<typeof setTimeout> | undefined;
     let disposed = false;
@@ -192,23 +198,34 @@ export function PatchworkNodeLayer() {
 
     const source = () => activeMap.getSource(SOURCE) as GeoJSONSource | undefined;
 
-    const load = async () => {
-      const zoom = activeMap.getZoom();
-      if (zoom < MIN_ZOOM) {
-        controller?.abort();
-        if (loaded) {
-          loaded = null;
-          hasDecaying = false;
-          nodesById.clear();
-          source()?.setData(EMPTY);
+    const clearLoadedData = () => {
+      loaded = null;
+      hasDecaying = false;
+      nodesById.clear();
+      source()?.setData(EMPTY);
+    };
+
+    const enforceMinZoom = (): boolean => {
+      if (activeMap.getZoom() >= MIN_ZOOM) return false;
+      controller?.abort();
+      if (loaded) clearLoadedData();
+      if (!disposed) setStatus({ state: "below-min-zoom" });
+      return true;
+    };
+
+    const load = async (force = false) => {
+      if (enforceMinZoom()) return;
+
+      if (!force && !backoff.canAttempt()) {
+        if (lastError && !disposed) {
+          setStatus({ state: "error", httpStatus: lastError.httpStatus });
         }
-        if (!disposed) setStatus({ state: "below-min-zoom" });
         return;
       }
 
       const b = activeMap.getBounds();
       const viewport = normalizeViewport(b.getWest(), b.getSouth(), b.getEast(), b.getNorth());
-      if (loaded && bboxContains(loaded.bbox, viewport) && Date.now() - loaded.at < MAX_DATA_AGE_MS) return;
+      if (!force && loaded && bboxContains(loaded.bbox, viewport) && Date.now() - loaded.at < MAX_DATA_AGE_MS) return;
 
       controller?.abort();
       const current = new AbortController();
@@ -226,6 +243,8 @@ export function PatchworkNodeLayer() {
         if (!isNodeCollection(body)) throw new Error("Node API returned an unexpected payload");
         if (current.signal.aborted || disposed) return;
 
+        backoff.reset();
+        lastError = null;
         loaded = { bbox, at: Date.now() };
         hasDecaying = body.features.some((f) => f.properties.severity >= 2);
         nodesById.clear();
@@ -236,22 +255,48 @@ export function PatchworkNodeLayer() {
         setStatus({ state: "loaded", count: body.features.length, truncated: body.truncated });
       } catch (error) {
         if (isAbortError(error) || current.signal.aborted) return;
-        console.error("[maps-web] PatchWork node query failed:", error);
-        if (!disposed) setStatus({ state: "error" });
+        const delay = backoff.recordFailure();
+        const httpStatus = extractHttpStatus(error);
+        lastError = { httpStatus };
+        if (backoff.failureCount === 1 || delay === null) {
+          console.warn(
+            delay === null
+              ? "[maps-web] PatchWork node query failed (max retries reached; pausing):"
+              : "[maps-web] PatchWork node query failed (retrying with backoff):",
+            error,
+          );
+        }
+        if (!disposed) setStatus({ state: "error", httpStatus });
       }
     };
 
+    retryRef.current = () => {
+      backoff.reset();
+      lastError = null;
+      void load(true);
+    };
+
     const scheduleLoad = () => {
+      controller?.abort();
       clearTimeout(debounce);
-      debounce = setTimeout(() => void load(), FETCH_DEBOUNCE_MS);
+      // Always enforce the minimum-zoom clearing rule even when network retries are paused.
+      if (enforceMinZoom()) return;
+      if (backoff.exhausted) {
+        if (lastError && !disposed) {
+          setStatus({ state: "error", httpStatus: lastError.httpStatus });
+        }
+        return;
+      }
+      const wait = Math.max(FETCH_DEBOUNCE_MS, backoff.remainingMs());
+      debounce = setTimeout(() => void load(), wait);
     };
     activeMap.on("moveend", scheduleLoad);
     void load();
 
     // A stationary map must still pick up nodes that cross their yellow/red expiry, so re-check
-    // at half the data-age window (load() is a no-op while the cached window is still fresh).
+    // at half the data-age window (load() is a no-op while cached or in error backoff).
     const refreshTimer = setInterval(() => {
-      if (!document.hidden) void load();
+      if (!document.hidden && !backoff.exhausted) void load();
     }, MAX_DATA_AGE_MS / 2);
 
     // ─── Pulse animation (decaying nodes only; honours reduced motion) ───
@@ -293,6 +338,8 @@ export function PatchworkNodeLayer() {
       if (hit.layer.id === CLUSTERS) {
         const clusterId = hit.properties?.cluster_id;
         if (typeof clusterId !== "number" || hit.geometry.type !== "Point") return;
+        // Claim the click synchronously so MapCanvas's delayed pan-to-click glide never cuts short the zoom.
+        claimMapClick(e.originalEvent);
         const center = hit.geometry.coordinates as [number, number];
         source()
           ?.getClusterExpansionZoom(clusterId)
@@ -343,6 +390,7 @@ export function PatchworkNodeLayer() {
 
     return () => {
       disposed = true;
+      retryRef.current = null;
       clearTimeout(debounce);
       clearInterval(refreshTimer);
       cancelAnimationFrame(raf);
@@ -395,9 +443,33 @@ export function PatchworkNodeLayer() {
           ))}
         </ul>
       )}
-      <div className="mt-1 flex justify-between gap-3 text-ink-muted" aria-live="polite">
+      <div className="mt-1 flex items-center justify-between gap-2 text-ink-muted" aria-live="polite">
         <span>In view</span>
-        <span className="tabular-nums text-ink">{describe(status)}</span>
+        {status.state === "error" ? (
+          <span className="flex items-center gap-1.5 text-[10px]">
+            <span className="border border-amber-400/50 bg-amber-950/50 px-1.5 py-0.5 text-amber-300">
+              {formatLayerErrorBadge(status.httpStatus)}
+            </span>
+            <button
+              type="button"
+              onClick={() => retryRef.current?.()}
+              className="border border-cyan/60 px-1.5 py-0.5 uppercase tracking-wider text-cyan hover:bg-cyan/15"
+            >
+              Retry
+            </button>
+          </span>
+        ) : status.state === "below-min-zoom" ? (
+          <button
+            type="button"
+            onClick={() => map.easeTo({ zoom: MIN_ZOOM, duration: 400 })}
+            className="tabular-nums text-cyan underline-offset-2 hover:underline"
+            title={`Zoom to Z ${MIN_ZOOM.toFixed(2)}`}
+          >
+            {`zoom ≥ ${MIN_ZOOM}`}
+          </button>
+        ) : (
+          <span className="tabular-nums text-ink">{describe(status)}</span>
+        )}
       </div>
     </LayerPanel>
   );
@@ -414,6 +486,6 @@ function describe(s: Status): string {
     case "loaded":
       return s.truncated ? `${s.count}+ (capped)` : String(s.count);
     case "error":
-      return "unavailable";
+      return formatLayerErrorBadge(s.httpStatus);
   }
 }
