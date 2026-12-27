@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   baseline:
-    uses: tympollack/sunshade-packages/.github/workflows/security-baseline.yml@99e3c5719be2a6c21c32528a04f73d3f00d43176
+    uses: tympollack/sunshade-packages/.github/workflows/security-baseline.yml@7aa52aba984df22cabe6484ac6f3907c92bedf8e
     with:
       node-version: '22'
       install-command: 'npm ci'
