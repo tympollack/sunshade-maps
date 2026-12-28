@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useInspector, type ParcelSelection } from "@/components/map/InspectorContext";
+import { CulturalRadarInspectorCard } from "@/components/inspector/CulturalRadarInspectorCard";
 import { FieldVerifyQr } from "@/components/hud/FieldVerifyQr";
 import { NodeDetails, Row } from "@/components/hud/NodeInspector";
+import { useMapInspectorStore } from "@/lib/inspector/culturalStore";
 import { isAbortError } from "@/lib/gis/cagis";
 import { formatCoordinate } from "@/lib/map/coordinates";
 import { DECAY_COLORS } from "@/lib/patchwork/nodes";
@@ -101,7 +103,8 @@ function SectionCard<T>({
  */
 export function InspectorDrawer() {
   const { selectedParcel, selectedNode, setSelectedParcel, setSelectedNode } = useInspector();
-  if (!selectedParcel && !selectedNode) return null;
+  const { selectedCulturalCell, setSelectedCulturalCell } = useMapInspectorStore();
+  if (!selectedParcel && !selectedNode && !selectedCulturalCell) return null;
 
   return (
     <aside
@@ -110,11 +113,25 @@ export function InspectorDrawer() {
     >
       <header className="flex items-start justify-between gap-2 px-3 py-2">
         <div>
-          <div className="hud-label">{selectedParcel ? "Parcel Inspector" : "PatchWork Node"}</div>
+          <div className="hud-label">
+            {selectedParcel
+              ? "Parcel Inspector"
+              : selectedNode
+                ? "PatchWork Node"
+                : "Cultural Radar"}
+          </div>
           {selectedParcel && (
             <div className="mt-0.5 text-ink">
               <div className="tabular-nums">PARCELID {selectedParcel.parcelId}</div>
               <div className="text-ink-muted">{selectedParcel.address ?? "No address on record"}</div>
+            </div>
+          )}
+          {!selectedParcel && !selectedNode && selectedCulturalCell && (
+            <div className="mt-0.5 text-ink">
+              <div className="tabular-nums">H3 {selectedCulturalCell.h3_index_res7}</div>
+              <div className="text-ink-muted">
+                {selectedCulturalCell.admin1_code} · N = {selectedCulturalCell.sample_density}
+              </div>
             </div>
           )}
         </div>
@@ -123,6 +140,7 @@ export function InspectorDrawer() {
           onClick={() => {
             setSelectedParcel(null);
             setSelectedNode(null);
+            setSelectedCulturalCell(null);
           }}
           aria-label="Close inspector"
           className="border border-cornflower px-1.5 leading-5 text-ink-muted hover:text-cyan"
@@ -132,6 +150,9 @@ export function InspectorDrawer() {
       </header>
 
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 pb-3">
+        {selectedCulturalCell && (
+          <CulturalRadarInspectorCard key={selectedCulturalCell.h3_index_res7} cell={selectedCulturalCell} />
+        )}
         {selectedParcel && <ParcelSections key={selectedParcel.parcelId} parcel={selectedParcel} />}
         {selectedNode && (
           <section aria-label="Selected PatchWork node" className="border-t border-cornflower/40 pt-2">
