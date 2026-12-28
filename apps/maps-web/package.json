@@ -9,7 +9,6 @@
     "prebuild": "node scripts/copy-maplibre-worker.mjs",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
@@ -36,8 +35,6 @@
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19",
     "@types/react-dom": "^19",
-    "eslint": "^9",
-    "eslint-config-next": "16.5.3",
     "tailwindcss": "^4",
     "typescript": "^5",
     "vitest": "^5.0.3"

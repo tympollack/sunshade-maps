@@ -11,13 +11,20 @@
     "dev": "npm run dev --workspace=@sunshade/maps-web",
     "build": "npm run build --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "lint": "npm run lint --workspaces --if-present",
+    "lint": "eslint . --max-warnings 3",
     "test": "npm run test --workspaces --if-present --"
   },
   "engines": {
     "node": ">=20.9.0"
   },
   "devDependencies": {
-    "next": "16.5.3"
+    "@digitalcanopy/eslint-config": "^0.2.0",
+    "eslint": "^10.17.0",
+    "globals": "^16.0.0",
+    "next": "16.5.3",
+    "vite": "^8.4.6"
+  },
+  "overrides": {
+    "eslint": "$eslint"
   }
 }
