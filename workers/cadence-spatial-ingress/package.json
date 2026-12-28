@@ -1,0 +1,20 @@
+{
+  "name": "@sunshade/cadence-spatial-ingress",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cloudflare Worker ingress and differential-privacy queue consumer for Cadence spatial telemetry.",
+  "type": "module",
+  "main": "src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "h3-js": "^4.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "typescript": "^5",
+    "vitest": "^5.0.3"
+  }
+}

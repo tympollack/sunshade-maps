@@ -1,0 +1,20 @@
+name = "cadence-spatial-ingress"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+
+[[queues.producers]]
+binding = "CADENCE_SENTIMENT_QUEUE"
+queue = "cadence-sentiment-queue"
+
+# Consumer aggregates batches and applies Laplace DP noise (epsilon = 0.5) for 10 <= N < 50.
+# Note: Cloudflare Queues caps push delivery max_batch_size at 100; consumer accepts up to 500.
+[[queues.consumers]]
+queue = "cadence-sentiment-queue"
+max_batch_size = 100
+max_batch_timeout = 30
+max_retries = 3
+
+# Secrets - set with `wrangler secret put <NAME>`; never commit values:
+#   SUPABASE_SERVICE_ROLE_KEY
+# Plain vars (non-secret) - set per environment (staging uses -stag Supabase URL):
+#   SUPABASE_URL
