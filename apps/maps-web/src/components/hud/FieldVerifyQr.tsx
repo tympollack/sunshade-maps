@@ -30,7 +30,6 @@ export function FieldVerifyQr({ node }: { node: PatchworkNodeSelection }) {
       <h3 className="hud-label">Field Verify</h3>
       <p className="mt-1 text-ink-muted">Scan on a phone to re-verify this node in the PatchWork app.</p>
       {qr?.url === url && (
-        // eslint-disable-next-line @next/next/no-img-element -- generated data URL, nothing to optimise
         <img src={qr.dataUrl} alt="QR code opening this node in PatchWork" width={192} height={192} className="mt-1.5 bg-white" />
       )}
       <a href={url} className="mt-1 block break-all text-cyan underline">
