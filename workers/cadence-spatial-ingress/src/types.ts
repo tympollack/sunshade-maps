@@ -44,6 +44,7 @@ export interface QueueBatch<T> {
 
 export interface Env {
   CADENCE_SENTIMENT_QUEUE: QueueProducer<SanitizedCadenceTelemetry>;
+  CADENCE_INGRESS_SECRET?: string;
   SUPABASE_URL?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
 }

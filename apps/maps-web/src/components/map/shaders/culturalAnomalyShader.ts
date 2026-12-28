@@ -67,6 +67,38 @@ export type CulturalAnomalyExtensionProps = {
  * All pulse math executes strictly on the GPU via uniforms; updating
  * `anomalyTimeSeconds` does not rebuild geometry buffers or trigger React re-renders.
  */
+function getLayerModels(layer: Layer<CulturalAnomalyExtensionProps>): Array<{
+  shaderInputs?: { setProps?: (input: Record<string, unknown>) => void };
+}> {
+  const state = layer.state as {
+    model?: { shaderInputs?: { setProps?: (input: Record<string, unknown>) => void } };
+    models?: Array<{ shaderInputs?: { setProps?: (input: Record<string, unknown>) => void } }>;
+  };
+  const found = new Set<{ shaderInputs?: { setProps?: (input: Record<string, unknown>) => void } }>();
+  if (state.model) found.add(state.model);
+  if (Array.isArray(state.models)) {
+    for (const m of state.models) {
+      if (m) found.add(m);
+    }
+  }
+  return [...found];
+}
+
+function pushAnomalyUniforms(layer: Layer<CulturalAnomalyExtensionProps>) {
+  const { props } = layer;
+  const payload = {
+    culturalAnomaly: {
+      time: props.anomalyTimeSeconds ?? 0,
+      periodSeconds: props.anomalyPeriodSeconds ?? CULTURAL_ANOMALY_PERIOD_SECONDS,
+      glowColor: ANOMALY_CYAN_RGB,
+      intensity: props.anomalyIntensity ?? 0.9,
+    },
+  };
+  for (const model of getLayerModels(layer)) {
+    model.shaderInputs?.setProps?.(payload);
+  }
+}
+
 export class CulturalAnomalyPulseExtension extends LayerExtension<CulturalAnomalyExtensionProps> {
   static extensionName = "CulturalAnomalyPulseExtension";
   static defaultProps = {
@@ -112,35 +144,12 @@ export class CulturalAnomalyPulseExtension extends LayerExtension<CulturalAnomal
     });
   }
 
-  updateState(this: Layer<CulturalAnomalyExtensionProps>, params: UpdateParameters<Layer<CulturalAnomalyExtensionProps>>) {
-    const { props } = params;
-    const model = this.state.model as
-      | { shaderInputs?: { setProps?: (input: Record<string, unknown>) => void } }
-      | undefined;
-    model?.shaderInputs?.setProps?.({
-      culturalAnomaly: {
-        time: props.anomalyTimeSeconds ?? 0,
-        periodSeconds: props.anomalyPeriodSeconds ?? CULTURAL_ANOMALY_PERIOD_SECONDS,
-        glowColor: ANOMALY_CYAN_RGB,
-        intensity: props.anomalyIntensity ?? 0.9,
-      },
-    });
+  updateState(this: Layer<CulturalAnomalyExtensionProps>, _params: UpdateParameters<Layer<CulturalAnomalyExtensionProps>>) {
+    pushAnomalyUniforms(this);
   }
 
   draw(this: Layer<CulturalAnomalyExtensionProps>) {
-    const { anomalyTimeSeconds = 0, anomalyPeriodSeconds = CULTURAL_ANOMALY_PERIOD_SECONDS, anomalyIntensity = 0.9 } =
-      this.props;
-    const model = this.state.model as
-      | { shaderInputs?: { setProps?: (input: Record<string, unknown>) => void } }
-      | undefined;
-    model?.shaderInputs?.setProps?.({
-      culturalAnomaly: {
-        time: anomalyTimeSeconds,
-        periodSeconds: anomalyPeriodSeconds,
-        glowColor: ANOMALY_CYAN_RGB,
-        intensity: anomalyIntensity,
-      },
-    });
+    pushAnomalyUniforms(this);
   }
 }
 

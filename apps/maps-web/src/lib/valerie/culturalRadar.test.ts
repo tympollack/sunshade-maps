@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   CULTURAL_ANOMALY_PERIOD_SECONDS,
   PROXIMITY_GAP_ALERT_THRESHOLD,
@@ -9,7 +9,11 @@ import {
   filterKAnonymousCulturalRows,
   formatThematicTag,
 } from "./culturalRadar";
-import { computeAnomalyPulseWave, createAnomalyPulseLoop } from "@/components/map/shaders/culturalAnomalyShader";
+import {
+  CulturalAnomalyPulseExtension,
+  computeAnomalyPulseWave,
+  createAnomalyPulseLoop,
+} from "@/components/map/shaders/culturalAnomalyShader";
 
 describe("culturalRadar helpers", () => {
   it("maps weighted_favorability_w (-2..+2) to Crimson -> Amber -> Emerald", () => {
@@ -122,5 +126,27 @@ describe("culturalAnomalyShader loop", () => {
     loop.stop();
     expect(loop.isRunning()).toBe(false);
     expect(scheduled.size).toBe(0);
+  });
+
+  it("pushes pulse uniforms to all models in state.models for extruded H3 layers", () => {
+    const setPropsA = vi.fn();
+    const setPropsB = vi.fn();
+    const ext = new CulturalAnomalyPulseExtension();
+    const fakeLayer = {
+      props: { anomalyTimeSeconds: 1.2, anomalyPeriodSeconds: 2.4, anomalyIntensity: 0.9 },
+      state: {
+        models: [
+          { shaderInputs: { setProps: setPropsA } },
+          { shaderInputs: { setProps: setPropsB } },
+        ],
+      },
+    };
+    ext.draw.call(fakeLayer as unknown as ThisParameterType<typeof ext.draw>);
+    expect(setPropsA).toHaveBeenCalledWith(
+      expect.objectContaining({ culturalAnomaly: expect.objectContaining({ time: 1.2, periodSeconds: 2.4 }) }),
+    );
+    expect(setPropsB).toHaveBeenCalledWith(
+      expect.objectContaining({ culturalAnomaly: expect.objectContaining({ time: 1.2, periodSeconds: 2.4 }) }),
+    );
   });
 });

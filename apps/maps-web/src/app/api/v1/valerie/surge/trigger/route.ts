@@ -75,11 +75,7 @@ export async function POST(request: Request) {
     .insert({
       h3_index_res7: cell.h3_index_res7,
       triggered_by: userData.user.id,
-      primary_thematic_tag: cell.primary_thematic_tag,
-      weighted_favorability_w: cell.weighted_favorability_w,
-      relative_conviction_z: cell.relative_conviction_z,
       notes,
-      status: "queued",
     })
     .select("id,h3_index_res7,status,created_at")
     .single();

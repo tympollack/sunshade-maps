@@ -15,6 +15,7 @@ max_batch_timeout = 30
 max_retries = 3
 
 # Secrets - set with `wrangler secret put <NAME>`; never commit values:
+#   CADENCE_INGRESS_SECRET
 #   SUPABASE_SERVICE_ROLE_KEY
 # Plain vars (non-secret) - set per environment (staging uses -stag Supabase URL):
 #   SUPABASE_URL

@@ -26,7 +26,8 @@ import {
 import { K_MIN_RESPONDENTS } from "@/lib/valerie/sentiment";
 
 const LAYER_ID = "cultural-sentiment-h3";
-const MIN_ZOOM = 9;
+/** Matches ValerieSentimentLayer so padded res-7 viewports stay under MAX_CELLS_PER_REQUEST (5000). */
+const MIN_ZOOM = 10;
 const FETCH_DEBOUNCE_MS = 400;
 const PREFETCH_PAD_RATIO = 0.15;
 const MAX_DATA_AGE_MS = 120_000;
@@ -184,6 +185,10 @@ export function CulturalH3DeckLayer() {
         );
         if (!res.ok) {
           const detail = (await res.json().catch(() => null)) as { error?: string } | null;
+          if (res.status === 400 && detail?.error?.includes("max 5000")) {
+            update({ state: "below-min-zoom" });
+            return;
+          }
           throw new Error(detail?.error ?? `Cultural Radar API responded with HTTP ${res.status}`);
         }
         const body: unknown = await res.json();

@@ -11,10 +11,12 @@ export const K_ANONYMITY_MIN = 10;
 export const DP_UPPER_THRESHOLD = 50;
 export const DP_EPSILON = 0.5;
 export const TARGET_VECTOR_DIM = 1536;
+const MAX_VECTOR_ABS = 1_000_000;
 
-/** Bounded sensitivities for mean W in [-2, 2] (range 4) and mean Z_u in [0, 5] (range 5). */
+/** Bounded sensitivities for mean W in [-2, 2], mean Z_u in [0, 5], and pop variance in [0, 4]. */
 const STANCE_W_RANGE = 4.0;
 const CONVICTION_Z_RANGE = 5.0;
+const VARIANCE_TAU_RANGE = 4.0;
 
 /**
  * Samples Laplace(0, scale) noise using Web Crypto CSPRNG (inverse CDF).
@@ -39,13 +41,17 @@ function cryptoUniformOpen01(): number {
   return (buf[0] + 0.5) / 4294967296;
 }
 
-/** Formats a vector as pgvector literal padded/truncated to 1536 dimensions. */
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+/** Formats a vector as pgvector literal padded/truncated to 1536 dimensions and clamped to float32-safe bounds. */
 export function formatPgVector(values: readonly number[], dim = TARGET_VECTOR_DIM): string {
   const out = new Array<number>(dim).fill(0);
   const limit = Math.min(dim, values.length);
   for (let i = 0; i < limit; i += 1) {
     const v = values[i];
-    out[i] = Number.isFinite(v) ? Number(v.toFixed(6)) : 0;
+    out[i] = Number.isFinite(v) ? Number(clamp(v, -MAX_VECTOR_ABS, MAX_VECTOR_ABS).toFixed(6)) : 0;
   }
   return `[${out.join(",")}]`;
 }
@@ -79,7 +85,7 @@ function averageVector(vectors: readonly (readonly number[])[]): number[] {
     for (let i = 0; i < limit; i += 1) {
       const val = vec[i];
       if (Number.isFinite(val)) {
-        sums[i] += val;
+        sums[i] += clamp(val, -MAX_VECTOR_ABS, MAX_VECTOR_ABS);
         counts[i] += 1;
       }
     }
@@ -97,6 +103,11 @@ function populationVariance(values: readonly number[], mean: number): number {
   return sumSq / values.length;
 }
 
+function parseTimestampMs(iso: string): number {
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
 export interface AggregateOptions {
   epsilon?: number;
   nowIso?: string;
@@ -105,9 +116,11 @@ export interface AggregateOptions {
 
 /**
  * Aggregates sanitized telemetry events by `h3_coarse_res7`:
- *  - Deduplicates repeated `session_token_hash` entries per cell within the batch
+ *  - Deduplicates repeated `session_token_hash` entries keeping the newest `received_at`
  *  - Withholds cells where `N < 10` completely (zero emission)
- *  - Injects calibrated Laplace noise (`ε = 0.5`) into aggregate W and Z_u when `10 <= N < 50`
+ *  - For sparse cohorts `10 <= N < 50`, injects calibrated Laplace DP noise splitting the
+ *    total cell budget `ε = 0.5` equally across `(W, Z_u, τ)` via sequential composition,
+ *    then clamps outputs to valid domain bounds (post-processing preserves ε-DP).
  */
 export function aggregateWithDifferentialPrivacy(
   events: readonly SanitizedCadenceTelemetry[],
@@ -124,8 +137,10 @@ export function aggregateWithDifferentialPrivacy(
       cellBucket = new Map<string, SanitizedCadenceTelemetry>();
       grouped.set(event.h3_coarse_res7, cellBucket);
     }
-    // Keep latest event per hashed session token within this batch to resist vote inflation.
-    cellBucket.set(event.session_token_hash, event);
+    const existing = cellBucket.get(event.session_token_hash);
+    if (!existing || parseTimestampMs(event.received_at) >= parseTimestampMs(existing.received_at)) {
+      cellBucket.set(event.session_token_hash, event);
+    }
   }
 
   const rows: CulturalCellUpsertRow[] = [];
@@ -139,18 +154,21 @@ export function aggregateWithDifferentialPrivacy(
       continue;
     }
 
-    const wValues = items.map((e) => e.stance_w);
-    const zValues = items.map((e) => e.conviction_z);
+    const wValues = items.map((e) => clamp(e.stance_w, -2, 2));
+    const zValues = items.map((e) => clamp(e.conviction_z, 0, 5));
     let meanW = wValues.reduce((sum, v) => sum + v, 0) / n;
     let meanZ = zValues.reduce((sum, v) => sum + v, 0) / n;
-    const varianceTau = populationVariance(wValues, meanW);
+    let varianceTau = populationVariance(wValues, meanW);
 
-    // Calibrated Laplace DP noise for sparse cells (10 <= N < 50).
+    // Calibrated Laplace DP noise across all 3 published statistics for sparse cells (10 <= N < 50).
     if (n < DP_UPPER_THRESHOLD) {
-      const scaleW = STANCE_W_RANGE / (n * epsilon);
-      const scaleZ = CONVICTION_Z_RANGE / (n * epsilon);
-      meanW += sampleLaplaceNoise(scaleW, uniformSource);
-      meanZ = Math.max(0, meanZ + sampleLaplaceNoise(scaleZ, uniformSource));
+      const perMetricEpsilon = epsilon / 3;
+      const scaleW = STANCE_W_RANGE / (n * perMetricEpsilon);
+      const scaleZ = CONVICTION_Z_RANGE / (n * perMetricEpsilon);
+      const scaleTau = VARIANCE_TAU_RANGE / (n * perMetricEpsilon);
+      meanW = clamp(meanW + sampleLaplaceNoise(scaleW, uniformSource), -2, 2);
+      meanZ = clamp(meanZ + sampleLaplaceNoise(scaleZ, uniformSource), 0, 5);
+      varianceTau = clamp(varianceTau + sampleLaplaceNoise(scaleTau, uniformSource), 0, VARIANCE_TAU_RANGE);
     }
 
     const centroid = averageVector(items.map((e) => e.attribute_affinity_vector));

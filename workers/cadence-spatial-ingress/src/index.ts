@@ -13,11 +13,28 @@ const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
 const ADMIN1_RE = /^[A-Z0-9-]{1,10}$/i;
 const ISO3_RE = /^[A-Z]{3}$/i;
 const MAX_VECTOR_DIM = 1536;
+/** Strict finite component bound well inside pgvector float32 range (±3.4e38). */
+export const MAX_VECTOR_COMPONENT_ABS = 1_000_000;
 const TARGET_H3_RESOLUTION = 7;
 
 export type SanitizeResult =
   | { ok: true; event: SanitizedCadenceTelemetry }
   | { ok: false; error: string };
+
+/**
+ * Constant-time string equality check using UTF-8 byte XOR accumulation.
+ */
+function timingSafeEqualString(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  const maxLen = Math.max(ab.length, bb.length);
+  let diff = ab.length ^ bb.length;
+  for (let i = 0; i < maxLen; i += 1) {
+    diff |= (ab[i] ?? 0) ^ (bb[i] ?? 0);
+  }
+  return diff === 0;
+}
 
 /**
  * Anti-doxxing gate: allowlists strictly non-PII spatial telemetry fields and
@@ -51,8 +68,15 @@ export function sanitizeTelemetryPayload(raw: unknown, nowIso = new Date().toISO
 
   const vector: number[] = [];
   for (const val of record.attribute_affinity_vector) {
-    if (typeof val !== "number" || !Number.isFinite(val)) {
-      return { ok: false, error: "attribute_affinity_vector must contain only finite numbers" };
+    if (
+      typeof val !== "number" ||
+      !Number.isFinite(val) ||
+      Math.abs(val) > MAX_VECTOR_COMPONENT_ABS
+    ) {
+      return {
+        ok: false,
+        error: `attribute_affinity_vector entries must be finite numbers within [-${MAX_VECTOR_COMPONENT_ABS}, ${MAX_VECTOR_COMPONENT_ABS}]`,
+      };
     }
     vector.push(val);
   }
@@ -118,6 +142,17 @@ export async function handleFetch(request: Request, env: Env): Promise<Response>
 
   if (request.method !== "POST") {
     return Response.json({ error: "Method not allowed" }, { status: 405, headers: { Allow: "POST" } });
+  }
+
+  // Fail-closed sender authentication so anonymous callers cannot forge radar aggregates.
+  if (!env.CADENCE_INGRESS_SECRET) {
+    return Response.json({ error: "Ingress authentication is not configured" }, { status: 503 });
+  }
+
+  const authHeader = request.headers.get("Authorization") ?? "";
+  const match = /^Bearer\s+(.+)$/i.exec(authHeader);
+  if (!match || !timingSafeEqualString(match[1], env.CADENCE_INGRESS_SECRET)) {
+    return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   let body: unknown;

@@ -109,13 +109,10 @@ describe("POST /api/v1/valerie/surge/trigger", () => {
       }),
     );
     expect(res.status).toBe(201);
-    expect(insertMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        h3_index_res7: "872a930f0ffffff",
-        triggered_by: "user-1",
-        status: "queued",
-        notes: "Corridor distress",
-      }),
-    );
+    expect(insertMock).toHaveBeenCalledWith({
+      h3_index_res7: "872a930f0ffffff",
+      triggered_by: "user-1",
+      notes: "Corridor distress",
+    });
   });
 });
