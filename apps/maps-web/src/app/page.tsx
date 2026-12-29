@@ -2,6 +2,7 @@ import { MapShell } from "@/components/map/MapShell";
 import { FederalBaselineLayers } from "@/components/map/FederalBaselineLayers";
 import { JurisdictionProbe } from "@/components/map/JurisdictionProbe";
 import { ValerieSentimentLayer } from "@/components/map/ValerieSentimentLayer";
+import { CulturalH3DeckLayer } from "@/components/map/layers/CulturalH3DeckLayer";
 import { CagisLayerGroup } from "@/components/map/CagisLayerGroup";
 import { PatchworkNodeLayer } from "@/components/map/PatchworkNodeLayer";
 import { DeepLinkHandoff } from "@/components/map/DeepLinkHandoff";
@@ -15,6 +16,7 @@ export default function Home() {
         <JurisdictionProbe />
         <FederalBaselineLayers />
         <ValerieSentimentLayer />
+        <CulturalH3DeckLayer />
         <CagisLayerGroup />
         <PatchworkNodeLayer />
         <InspectorDrawer />

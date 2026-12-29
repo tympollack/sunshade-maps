@@ -13,6 +13,11 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@deck.gl/core": "^10.0.0",
+    "@deck.gl/extensions": "^10.0.0",
+    "@deck.gl/geo-layers": "^10.0.0",
+    "@deck.gl/layers": "^10.0.0",
+    "@deck.gl/mapbox": "^10.0.0",
     "@digitalcanopy/analytics": "^0.3.0",
     "@digitalcanopy/security": "^0.2.0",
     "@sunshade/spatial": "*",
